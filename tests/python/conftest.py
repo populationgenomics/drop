@@ -5,8 +5,28 @@ def cram(output: str, analysis_id: int = 1, stage: str | None = 'TrimAlignRNA', 
     return {'id': analysis_id, 'output': output, 'meta': {'stage': stage}, 'timestampCompleted': completed}
 
 
-def other_sg(sg_id: str, sg_type: str = 'exome', technology: str = 'short-read') -> dict:
-    return {'id': sg_id, 'type': sg_type, 'technology': technology}
+def other_sg(
+    sg_id: str, sg_type: str = 'exome', technology: str = 'short-read', analyses: list[dict] | None = None
+) -> dict:
+    """One of the participant's SGs, with its active rna_tpm analyses (none by default)."""
+    return {'id': sg_id, 'type': sg_type, 'technology': technology, 'analyses': analyses or []}
+
+
+def rna_tpm(
+    analysis_id: int = 100,
+    cohort: str | None = 'COH0',
+    sample_type: str | None = 'lcl',
+    sg_type: str | None = 'polyarna',
+) -> dict:
+    """An active rna_tpm analysis, as listed on a participant's SG, with the meta its registration records."""
+    meta = {}
+    if cohort:
+        meta['cohort'] = cohort
+    if sample_type:
+        meta['sample_type'] = sample_type
+    if sg_type:
+        meta['sg_type'] = sg_type
+    return {'id': analysis_id, 'meta': meta}
 
 
 def sg(  # noqa: PLR0913
