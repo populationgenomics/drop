@@ -13,7 +13,6 @@ include { PREPROCESSGENEANNOTATION                  } from '../modules/local/pre
 include { ABERRANTEXPRESSION                        } from '../subworkflows/local/aberrantexpression/main'
 include { ABERRANTSPLICING                          } from '../subworkflows/local/aberrantsplicing/main'
 include { MAE                                       } from '../subworkflows/local/mae/main'
-include { EXPORT_SEQR                               } from '../modules/local/export_seqr/main'
 
 include { paramsSummaryMap                          } from 'plugin/nf-schema'
 include { paramsSummaryMultiqc                      } from '../subworkflows/nf-core/utils_nfcore_pipeline'
@@ -189,39 +188,6 @@ workflow DROP {
     }
 
     //
-    // CPG: seqr export, when a Metamist SG map is given (prepare.nf's sg_map.tsv)
-    //
-
-    if (params.sg_map) {
-        // keyed on [annotation, DROP group]; a task gets whichever of the three tables ran
-        def ch_outrider = ae_skip ? channel.empty() : ABERRANTEXPRESSION.out.results
-            .map { meta, tsv -> [ [meta.id, meta.drop_group], tsv ] }
-        def ch_tpm = ae_skip ? channel.empty() : ABERRANTEXPRESSION.out.tpm
-            .map { meta, tsv -> [ [meta.id, meta.drop_group], tsv ] }
-        def ch_fraser = as_skip ? channel.empty() : ABERRANTSPLICING.out.results_junctions
-            .map { meta, tsv -> [ [meta.annotation, meta.drop_group], tsv ] }
-
-        def ch_export_input = ch_outrider
-            .join(ch_tpm, remainder: true)
-            .join(ch_fraser, remainder: true)
-            .map { key, outrider, tpm, fraser ->
-                def meta = [ id: "${key[1]}.${key[0]}", annotation: key[0], drop_group: key[1] ]
-                [ [id: key[0]], meta, outrider ?: [], fraser ?: [], tpm ?: [] ]
-            }
-            .combine(PREPROCESSGENEANNOTATION.out.gene_name_mapping, by: 0)
-            .map { _annotation, meta, outrider, fraser, tpm, gene_name_mapping ->
-                [ meta, outrider, fraser, tpm, gene_name_mapping ]
-            }
-
-        EXPORT_SEQR(
-            ch_export_input,
-            file(params.sg_map, checkIfExists: true),
-            params.seqr_gene_ids ? file(params.seqr_gene_ids, checkIfExists: true) : [],
-            params.cohort ?: 'cohort'
-        )
-    }
-
-    //
     // Mono Allelic Expression
     //
 
@@ -318,6 +284,11 @@ workflow DROP {
 
     emit:multiqc_report = MULTIQC.out.report.toList() // channel: /path/to/multiqc_report.html
     versions       = ch_versions                 // channel: [ path(versions.yml) ]
+    // CPG: the tables cpg_main.nf exports to seqr and stores
+    outrider_results  = ae_skip ? channel.empty() : ABERRANTEXPRESSION.out.results          // channel: [ val(meta), path(tsv) ]
+    tpm               = ae_skip ? channel.empty() : ABERRANTEXPRESSION.out.tpm              // channel: [ val(meta), path(tsv.gz) ]
+    fraser_junctions  = as_skip ? channel.empty() : ABERRANTSPLICING.out.results_junctions  // channel: [ val(meta), path(tsv) ]
+    gene_name_mapping = PREPROCESSGENEANNOTATION.out.gene_name_mapping                        // channel: [ val(meta), path(tsv) ]
 
 }
 

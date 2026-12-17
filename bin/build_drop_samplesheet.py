@@ -5,11 +5,17 @@ Build the DROP sample sheet for one Metamist RNA cohort, plus the SG map the seq
 
 Run by the BUILD_DROP_SAMPLESHEET process in prepare.nf (see docs/CPG_METAMIST_SEQR_DESIGN.md, T2.1):
 - the cohort is looked up directly, so it may span projects; missing, inactive and empty cohorts fail the run
-- each RNA SG uses its newest completed, active CRAM analysis from cpg-flow-rdrnaseq; SGs without one are
-  skipped with a warning, and CRAM locations are used exactly as recorded in Metamist
+- a cohort is built on purpose to reach DROP's minimum size, so nothing is skipped or split off. The run fails,
+  naming every problem at once, unless every SG in it:
+  - has the same sample type and SG type, so the cohort is one DROP group (as cpg-flow-rdrnaseq requires)
+  - is an RNA SG, with a completed, active CRAM analysis from cpg-flow-rdrnaseq (the newest is used, at the
+    location recorded in Metamist)
+  - and the cohort has more than --min-cohort-size SGs (conf/modules.config: 30, or 1 at the test access level)
 - RNA_ID is the SG ID; DROP_GROUP is <sample type>__<SG type>, e.g. lcl__polyarna
-- a participant appearing twice in one DROP_GROUP fails the run, as seqr can hold only one of them
-- groups of min_group_size or fewer samples are warned about: DROP needs more than 30 for outlier calling
+- a participant with two SGs in the cohort fails the run, as seqr can hold only one of them
+- a participant analysed before in the same sample type and SG type (any of their SGs has an active rna_tpm analysis
+  whose meta.sample_type and meta.sg_type match, a missing one counting as a match) fails the run unless
+  --allow-repeats is given; every SG in the cohort is checked first, so the error names every repeat at once
 
 Writes into --output-dir:
     samplesheet.tsv   DROP input (assets/schema_input.json)
@@ -100,6 +106,10 @@ query DropSamplesheet($cohort: String!) {
                             id
                             type
                             technology
+                            analyses(type: {eq: "rna_tpm"}, active: {eq: true}) {
+                                id
+                                meta
+                            }
                         }
                     }
                 }
@@ -148,38 +158,121 @@ def has_exome_sg(participant: dict) -> bool:
     )
 
 
-def build_rows(sgs: list[dict], seqr_data_type: str, min_group_size: int) -> tuple[list[dict], list[dict]]:
-    """Sample sheet and SG map rows, each SG once. Reports every bad SG at once, not one per run."""
+REPEAT_HINT = 'Allow repeats in the params file (allow_repeats: true) and restart this workflow to continue.'
+
+
+def previous_analyses(sgs: list[dict]) -> dict[str, list[str]]:
+    """Participants analysed before in the same sample type and SG type, from every SG in the cohort.
+
+    rna_tpm is registered once per analysed SG, with the SG's sample_type and sg_type in its meta. Any of a
+    participant's SGs having one with the same sample type and SG type as their SG here means DROP has analysed them
+    this way before; another sample type or SG type doesn't count. A type the rna_tpm doesn't record can't rule it
+    out, so it counts. Checks all of the cohort's SGs, including ones the sample sheet will skip.
+    Returns participant -> one description per earlier SG.
+    """
+    # participant -> earlier SG -> {analysis ID: description}; a participant reached from two cohort SGs counts once
+    found: dict[str, dict[str, dict[int, str]]] = defaultdict(lambda: defaultdict(dict))
+    for sg in sgs:
+        participant = sg['sample'].get('participant') or {}
+        if eid := participant.get('externalId'):
+            for other_id, analysis in participant_rna_tpms(participant):
+                if counts_as_repeat(analysis, sg['sample']['type'], sg['type']):
+                    found[eid][other_id][analysis['id']] = describe_previous(analysis)
+    # one entry per earlier SG: 'CPG1-old: rna_tpm 101 from COH7, rna_tpm 102'
+    return {
+        eid: [f'{sg_id}: {", ".join(texts.values())}' for sg_id, texts in sorted(by_sg.items())]
+        for eid, by_sg in sorted(found.items())
+    }
+
+
+def participant_rna_tpms(participant: dict) -> list[tuple[str, dict]]:
+    """(SG ID, rna_tpm analysis) for every active rna_tpm on any of the participant's SGs."""
+    return [
+        (other['id'], analysis)
+        for sample in participant.get('samples') or []
+        for other in sample['sequencingGroups']
+        for analysis in other.get('analyses') or []
+    ]
+
+
+REPEAT_TYPE_KEYS = ('sample_type', 'sg_type')
+
+
+def counts_as_repeat(analysis: dict, sample_type: str, sg_type: str) -> bool:
+    """Same sample type and SG type as the SG here. A type that isn't recorded can't rule it out, so it matches;
+    one recorded type that differs is enough to rule it out."""
+    meta = analysis.get('meta') or {}
+    here = {'sample_type': sample_type, 'sg_type': sg_type}
+    return all(not meta.get(key) or meta[key] == here[key] for key in REPEAT_TYPE_KEYS)
+
+
+def describe_previous(analysis: dict) -> str:
+    meta = analysis.get('meta') or {}
+    text = f'rna_tpm {analysis["id"]}'
+    if cohort := meta.get('cohort'):
+        text += f' from {cohort}'
+    if missing := [key for key in REPEAT_TYPE_KEYS if not meta.get(key)]:
+        text += f', no {", ".join(missing)} in meta'
+    return text
+
+
+def describe_repeats(repeats: dict[str, list[str]]) -> str:
+    return ', '.join(f'{eid} ({"; ".join(sgs)})' for eid, sgs in repeats.items())
+
+
+def unique_sgs(sgs: list[dict]) -> list[dict]:
+    """Each SG once, in the cohort's order."""
+    first: dict[str, dict] = {}
+    for sg in sgs:
+        first.setdefault(sg['id'], sg)
+    return list(first.values())
+
+
+def cohort_errors(sgs: list[dict], min_cohort_size: int) -> list[str]:
+    """Why the cohort can't be DROP's input as it is. A cohort is built on purpose to reach DROP's minimum size,
+    so nothing is skipped or split off: every problem fails the run, all of them reported together."""
+    errors = []
+    by_type: dict[str, list[str]] = defaultdict(list)
+    for sg in sgs:
+        by_type[f'{sg["sample"]["type"]} {sg["type"]}'].append(sg['id'])
+    if len(by_type) > 1:
+        types = '; '.join(f'{types} ({", ".join(sorted(ids))})' for types, ids in sorted(by_type.items()))
+        errors.append(f'The cohort mixes sample types or SG types, DROP needs one of each: {types}')
+    if non_rna := sorted(sg['id'] for sg in sgs if sg['type'] not in RNA_SG_TYPES):
+        errors.append(f'Not RNA sequencing groups: {", ".join(non_rna)}')
+    if no_cram := sorted(sg['id'] for sg in sgs if sg['type'] in RNA_SG_TYPES and not latest_cram(sg)):
+        errors.append(f'No completed and active TrimAlignRNA CRAM: {", ".join(no_cram)}')
+    if len(sgs) <= min_cohort_size:
+        errors.append(f'The cohort has {len(sgs)} sequencing groups, DROP needs more than {min_cohort_size}')
+    return errors
+
+
+def build_rows(
+    sgs: list[dict], seqr_data_type: str, min_cohort_size: int, allow_repeats: bool
+) -> tuple[list[dict], list[dict]]:
+    """Sample sheet and SG map rows, each SG once. Checks every SG first and reports every problem at once."""
+    sgs = unique_sgs(sgs)
+    errors = cohort_errors(sgs, min_cohort_size)
+    repeats = previous_analyses(sgs)
     sheet: list[dict] = []
     sg_map: list[dict] = []
-    seen: set[str] = set()
-    participants_by_group: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    sgs_by_participant: dict[str, list[str]] = defaultdict(list)
 
     for sg in sgs:
         sg_id = sg['id']
-        if sg_id in seen:
-            continue
-        seen.add(sg_id)
-        if sg['type'] not in RNA_SG_TYPES:
-            logger.warning(f'{sg_id}: skipping {sg["type"]}, not an RNA sequencing group')
-            continue
-        if not (cram := latest_cram(sg)):
-            logger.warning(f'{sg_id}: skipping, no completed and active TrimAlignRNA CRAM')
-            continue
-
         sample = sg['sample']
         participant = sample.get('participant') or {}
         participant_eid = participant.get('externalId') or ''
-        group = f'{sample["type"]}__{sg["type"]}'
         if participant_eid:
-            participants_by_group[group][participant_eid].append(sg_id)
+            sgs_by_participant[participant_eid].append(sg_id)
+        cram = latest_cram(sg) or ''
 
         sheet.append(
             {
                 'RNA_ID': sg_id,
                 'RNA_BAM_FILE': cram,
                 'RNA_BAI_FILE': f'{cram}.crai',
-                'DROP_GROUP': group,
+                'DROP_GROUP': f'{sample["type"]}__{sg["type"]}',
                 'PAIRED_END': PAIRED_END,
                 'COUNT_MODE': COUNT_MODE,
                 'COUNT_OVERLAPS': COUNT_OVERLAPS,
@@ -202,43 +295,36 @@ def build_rows(sgs: list[dict], seqr_data_type: str, min_group_size: int) -> tup
             },
         )
 
-    errors = [
-        f'{group}: participant {eid} has several sequencing groups ({", ".join(sorted(sg_ids))})'
-        for group, by_participant in sorted(participants_by_group.items())
-        for eid, sg_ids in sorted(by_participant.items())
+    errors += [
+        f'Participant {eid} has several sequencing groups ({", ".join(sorted(sg_ids))}): seqr can hold only one'
+        for eid, sg_ids in sorted(sgs_by_participant.items())
         if len(sg_ids) > 1
     ]
+    if repeats and allow_repeats:
+        logger.warning(f'Analysing participants again (allow_repeats): {describe_repeats(repeats)}')
+    elif repeats:
+        errors.append(f'You have analysed these participants before: {describe_repeats(repeats)}. {REPEAT_HINT}')
     if errors:
         raise SamplesheetError('\n'.join(errors))
-    if not sheet:
-        raise SamplesheetError('No RNA sequencing groups with a CRAM')
 
     warn_about_seqr_mapping(sg_map, seqr_data_type)
-    warn_about_group_sizes(sheet, min_group_size)
     return sheet, sg_map
 
 
 def warn_about_seqr_mapping(sg_map: list[dict], seqr_data_type: str) -> None:
-    """These SGs still go through DROP, but the seqr export will skip them."""
+    """These SGs still go through DROP and are registered, but the seqr export skips them or seqr may reject them."""
     checks = {
-        'no participant': lambda row: not row['participant_eid'],
+        'skipped by the seqr export, no participant': lambda row: not row['participant_eid'],
+        'skipped by the seqr export, participant has no exome sequencing group': lambda row: (
+            row['in_exome_project'] != 'true'
+        ),
         f'no seqr-project-{seqr_data_type} in project meta': lambda row: not row['seqr_project_guid'],
-        'no seqr tissue for its sample type': lambda row: not row['seqr_tissue'],
-        'no seqr sequencing product for its SG type': lambda row: not row['seqr_product'],
-        'participant has no exome sequencing group': lambda row: row['in_exome_project'] != 'true',
+        'exported under its Metamist sample type, seqr has no tissue code for it': lambda row: not row['seqr_tissue'],
+        'exported under its Metamist SG type, seqr has no product code for it': lambda row: not row['seqr_product'],
     }
     for reason, check in checks.items():
         if sg_ids := sorted(row['sg_id'] for row in sg_map if check(row)):
-            logger.warning(f'Not exportable to seqr ({reason}): {", ".join(sg_ids)}')
-
-
-def warn_about_group_sizes(sheet: list[dict], min_group_size: int) -> None:
-    sizes: dict[str, int] = defaultdict(int)
-    for row in sheet:
-        sizes[row['DROP_GROUP']] += 1
-    for group, size in sorted(sizes.items()):
-        if size <= min_group_size:
-            logger.warning(f'{group}: {size} samples, outlier calling needs more than {min_group_size}')
+            logger.warning(f'seqr ({reason}): {", ".join(sg_ids)}')
 
 
 def write_tsv(rows: list[dict], columns: list[str], path: Path) -> None:
@@ -248,8 +334,10 @@ def write_tsv(rows: list[dict], columns: list[str], path: Path) -> None:
         writer.writerows(rows)
 
 
-def main(cohort_id: str, seqr_data_type: str, output_dir: str, min_group_size: int) -> None:
-    sheet, sg_map = build_rows(fetch_cohort_sgs(cohort_id), seqr_data_type, min_group_size)
+def main(
+    cohort_id: str, seqr_data_type: str, output_dir: str, min_cohort_size: int, allow_repeats: bool = False
+) -> None:
+    sheet, sg_map = build_rows(fetch_cohort_sgs(cohort_id), seqr_data_type, min_cohort_size, allow_repeats)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     write_tsv(sheet, SAMPLESHEET_COLUMNS, out / 'samplesheet.tsv')
@@ -269,6 +357,13 @@ if __name__ == '__main__':
         help='which seqr project the RNA attaches to: project meta seqr-project-<type>',
     )
     parser.add_argument('--output-dir', default='.', help='where samplesheet.tsv and sg_map.tsv are written')
-    parser.add_argument('--min-group-size', type=int, default=30, help='warn about DROP groups this size or smaller')
+    parser.add_argument(
+        '--min-cohort-size', type=int, required=True, help='fail unless the cohort has more SGs than this'
+    )
+    parser.add_argument(
+        '--allow-repeats',
+        action='store_true',
+        help='analyse participants DROP has analysed before in the same sample type and SG type (rna_tpm meta)',
+    )
     args = parser.parse_args()
-    main(args.cohort, args.seqr_data_type, args.output_dir, args.min_group_size)
+    main(args.cohort, args.seqr_data_type, args.output_dir, args.min_cohort_size, args.allow_repeats)
