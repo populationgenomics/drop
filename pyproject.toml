@@ -20,7 +20,7 @@ pythonpath = ['bin', 'tests/python']
 [tool.ruff]
 line-length = 120
 # only the CPG scripts; upstream nf-core files are left as they are
-include = ['bin/build_drop_samplesheet.py', 'bin/export_seqr_rna.py', 'tests/python/**/*.py']
+include = ['bin/build_drop_samplesheet.py', 'bin/export_seqr_rna.py', 'bin/store_drop_results.py', 'tests/python/**/*.py']
 
 [tool.ruff.format]
 indent-style = 'space'
