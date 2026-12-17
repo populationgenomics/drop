@@ -8,6 +8,7 @@ process BUILD_DROP_SAMPLESHEET {
     input:
     val cohort
     val seqr_data_type
+    val allow_repeats
 
     output:
     path 'samplesheet.tsv', emit: samplesheet
@@ -18,6 +19,8 @@ process BUILD_DROP_SAMPLESHEET {
     build_drop_samplesheet.py \\
         --cohort ${cohort} \\
         --seqr-data-type ${seqr_data_type} \\
+        ${allow_repeats ? '--allow-repeats' : ''} \\
+        ${task.ext.args ?: ''} \\
         --output-dir .
     """
 

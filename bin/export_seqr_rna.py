@@ -7,8 +7,9 @@ Turn DROP's results for one DROP group into the files seqr's project RNA-seq upl
 Run by the EXPORT_SEQR process at the end of main.nf, or on its own against published results:
 - sample IDs are swapped from Metamist SG IDs to participant external IDs (seqr's Individual_ID), using sg_map.tsv
 - rows are split by (Metamist dataset, seqr tissue, seqr sequencing product): each dataset is its own seqr project,
-  and seqr takes tissue and product once per upload; SGs without a tissue or product, or whose participant isn't in
-  the seqr exome project, are skipped and reported
+  and seqr takes tissue and product once per upload; an SG whose sample type or SG type has no seqr code is exported
+  under the Metamist type instead (seqr will reject that upload); SGs without a participant, or whose participant
+  isn't in the seqr exome project, are skipped and reported
 - each dataset's seqr project GUID comes from its Metamist project meta (seqr-project-<type>, in sg_map.tsv) and is
   listed in export_report.tsv; a dataset without one is still exported, with a warning
 - expression outliers keep seqr's five columns; splice outliers are renamed to seqr's column names and FRASER's gene
@@ -112,14 +113,15 @@ def destination(
     problems = [
         (not row['participant_eid'], 'no participant'),
         (not row['metamist_project'], 'no Metamist dataset'),
-        (not row['seqr_tissue'], f'no seqr tissue for sample type {row["sample_type"]}'),
-        (not row['seqr_product'], f'no seqr sequencing product for SG type {row["sg_type"]}'),
         (row['in_exome_project'] != 'true' and not ignore_exome_check, 'participant not in the seqr exome project'),
     ]
     for failed, reason in problems:
         if failed:
             return None, reason
-    return (row['metamist_project'], row['seqr_tissue'], row['seqr_product']), ''
+    # no seqr code: the Metamist type, so the files are still written (seqr rejects them on upload)
+    tissue = row['seqr_tissue'] or row['sample_type']
+    product = row['seqr_product'] or row['sg_type']
+    return (row['metamist_project'], tissue, product), ''
 
 
 def seqr_projects(sg_map: dict[str, dict], project_override: str | None) -> dict[str, str]:

@@ -12,18 +12,18 @@
 */
 
 include { BUILD_DROP_SAMPLESHEET } from './modules/local/build_drop_samplesheet'
+include { validateCpgParams      } from './subworkflows/cpg/utils'
 
 workflow {
     main:
+    // the CPG params, from conf/cpg.config (loaded for analysis-runner launches), against assets/schema_cpg.json
+    validateCpgParams()
     if (!params.cohort) {
         error "--cohort is required: the Metamist cohort ID to build the sample sheet for"
     }
     if (!params.outdir) {
         error "--outdir is required: where samplesheet.tsv and sg_map.tsv are published"
     }
-    if (!(params.seqr_data_type in ['exome', 'genome'])) {
-        error "--seqr_data_type must be exome or genome, got '${params.seqr_data_type}'"
-    }
 
-    BUILD_DROP_SAMPLESHEET(params.cohort, params.seqr_data_type)
+    BUILD_DROP_SAMPLESHEET(params.cohort, params.seqr_data_type, params.allow_repeats)
 }

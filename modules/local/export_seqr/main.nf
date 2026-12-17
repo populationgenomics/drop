@@ -12,14 +12,11 @@ process EXPORT_SEQR {
     val cohort
 
     output:
-    path 'seqr_export/**', emit: files
+    path 'seqr_export/**'                 , emit: files
+    tuple val(meta), path('seqr_export')  , emit: dir
 
     script:
     def inputs = [
-        outrider ? "--outrider ${outrider}" : '',
-        fraser ? "--fraser ${fraser}" : '',
-        tpm ? "--tpm ${tpm}" : '',
-        gene_name_mapping ? "--gene-name-mapping ${gene_name_mapping}" : '',
         seqr_gene_ids ? "--seqr-gene-ids ${seqr_gene_ids}" : '',
         params.seqr_project_override ? "--seqr-project-override ${params.seqr_project_override}" : '',
         params.ignore_exome_check ? '--ignore-exome-check' : '',
@@ -28,7 +25,11 @@ process EXPORT_SEQR {
     export_seqr_rna.py \\
         --sg-map ${sg_map} \\
         --cohort ${cohort} \\
-        --ar-guid ${params.arGuid ?: 'local'} \\
+        --ar-guid ${params.arGuid} \\
+        --outrider ${outrider} \\
+        --fraser ${fraser} \\
+        --tpm ${tpm} \\
+        --gene-name-mapping ${gene_name_mapping} \\
         ${inputs} \\
         --output-dir seqr_export
 
