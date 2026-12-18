@@ -10,7 +10,9 @@
     so the CPG steps stay out of upstream's workflows. prepare.nf builds the sample sheet (--input) and
     sg_map.tsv (--sg_map) first.
 
-    The setup up to DROP() mirrors main.nf's workflow: keep it in step when upstream changes main.nf. DROP is
+    The setup up to DROP() mirrors main.nf's workflow: keep it in step when upstream changes main.nf
+    (tests/python/test_cpg_main_mirrors_main.py checks). The one difference: ae_groups and as_groups name the
+    cohort's DROP group, as DROP's aberrant expression drops every sample when ae_groups is empty. DROP is
     called directly, not through a wrapper workflow, so the process names (DROP:...) match the withName
     selectors in conf/modules.config and conf/cpg.config.
 
@@ -28,6 +30,7 @@ include { EXPORT_SEQR                       } from './modules/local/export_seqr/
 include { STORE_DROP_RESULTS                } from './modules/local/store_drop_results/main'
 include { validateCpgParams                 } from './subworkflows/cpg/utils'
 include { checkCpgRun                       } from './subworkflows/cpg/utils'
+include { cpgDropGroups                     } from './subworkflows/cpg/utils'
 
 workflow {
 
@@ -88,10 +91,10 @@ workflow {
     def samplesheet_file = channel.value([[id: 'samplesheet'], file(params.input)])
     def hpo_file = params.hpo_file ? channel.value([[id: 'hpo'], file(params.hpo_file)]) : [[:], []]
 
-    def ae_groups = params.ae_groups ? params.ae_groups.tokenize(",") : []
+    def ae_groups = cpgDropGroups() // CPG: the cohort's one group, named (DROP's empty "every group" misses it)
     def ae_genes_to_test = params.ae_genes_to_test ? channel.value([[id: 'genes_to_test'], file(params.ae_genes_to_test)]) : [[:], []]
 
-    def as_groups = params.as_groups ? params.as_groups.tokenize(",") : []
+    def as_groups = cpgDropGroups() // CPG: the cohort's one group, named (DROP's empty "every group" misses it)
     def as_genes_to_test = params.as_genes_to_test ? channel.value([[id: 'genes_to_test'], file(params.as_genes_to_test)]) : [[:], []]
 
     def mae_groups = params.mae_groups ? params.mae_groups.tokenize(",") : []

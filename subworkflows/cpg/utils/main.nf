@@ -65,10 +65,7 @@ def checkCpgRun() {
         errors << "the cohort is one DROP group and both analyses run on it: remove ae_groups / as_groups"
     }
     if (params.input) {
-        def groups = file(params.input).splitCsv(header: true, sep: '\t')
-            .collectMany { row -> (row.DROP_GROUP ?: '').tokenize(',') }
-            .unique()
-            .sort()
+        def groups = cpgDropGroups()
         if (groups.size() != 1) {
             errors << "the sample sheet must have exactly one DROP_GROUP (prepare.nf makes one cohort one group), found: ${groups.join(', ') ?: 'none'}"
         }
@@ -76,4 +73,12 @@ def checkCpgRun() {
     if (errors) {
         error("cpg_main.nf can't run:\n" + errors.collect { e -> "  * ${e}" }.join('\n'))
     }
+}
+
+// The sample sheet's DROP groups (--input). prepare.nf makes one cohort one group; checkCpgRun() fails otherwise
+def cpgDropGroups() {
+    return file(params.input).splitCsv(header: true, sep: '\t')
+        .collectMany { row -> (row.DROP_GROUP ?: '').tokenize(',') }
+        .unique()
+        .sort()
 }
