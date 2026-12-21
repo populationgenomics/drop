@@ -10,10 +10,11 @@ process EXPORT_SEQR {
     path sg_map
     path seqr_gene_ids
     val cohort
+    val run_id      // <arGuid>_attempt<N> (subworkflows/cpg/runs): names the folder and the files
 
     output:
-    // the upload files, under <dataset>/<tissue>-<product>/; published as one folder (conf/cpg.config)
-    tuple val(meta), path('seqr_export')  , emit: dir
+    // the upload files, under <run_id>/<dataset>/<tissue>-<product>/; published as one folder (conf/cpg.config)
+    tuple val(meta), path("${run_id}")   , emit: dir
     path 'export_*.tsv'                   , emit: reports
 
     script:
@@ -26,24 +27,24 @@ process EXPORT_SEQR {
     export_seqr_rna.py \\
         --sg-map ${sg_map} \\
         --cohort ${cohort} \\
-        --ar-guid ${params.arGuid} \\
+        --ar-guid ${run_id} \\
         --outrider ${outrider} \\
         --fraser ${fraser} \\
         --tpm ${tpm} \\
         --gene-name-mapping ${gene_name_mapping} \\
         ${inputs} \\
-        --output-dir seqr_export
+        --output-dir ${run_id}
 
     # one report per (annotation, DROP group), so several tasks can publish into the same folder; kept out of
     # seqr_export/, which is the upload
-    mv seqr_export/export_report.tsv export_report.${meta.id}.tsv
-    mv seqr_export/export_skipped.tsv export_skipped.${meta.id}.tsv
+    mv ${run_id}/export_report.tsv export_report.${run_id}.${meta.id}.tsv
+    mv ${run_id}/export_skipped.tsv export_skipped.${run_id}.${meta.id}.tsv
     """
 
     stub:
     """
-    mkdir -p seqr_export
-    printf 'data_type\\tseqr_project_guid\\tseqr_tissue\\tseqr_product\\tfile\\trows\\tsamples\\n' > export_report.${meta.id}.tsv
-    printf 'sg_id\\treason\\n' > export_skipped.${meta.id}.tsv
+    mkdir -p ${run_id}
+    printf 'data_type\\tseqr_project_guid\\tseqr_tissue\\tseqr_product\\tfile\\trows\\tsamples\\n' > export_report.${run_id}.${meta.id}.tsv
+    printf 'sg_id\\treason\\n' > export_skipped.${run_id}.${meta.id}.tsv
     """
 }

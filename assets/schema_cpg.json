@@ -64,6 +64,12 @@
                     "description": "Testing: export SGs whose participant has no exome SG (and so isn't in a seqr exome project).",
                     "fa_icon": "fas fa-flask"
                 },
+                "force": {
+                    "type": "string",
+                    "default": "",
+                            "description": "Resumed runs only: stages to rerun instead of taking from the cache, comma-separated: prep, counts, outrider, fraser, export, store (checked by validateForce in cpg_main.nf). Everything downstream of a forced stage reruns too.",
+                    "fa_icon": "fas fa-redo"
+                },
                 "dataset": {
                     "type": "string",
                     "description": "analysis-runner dataset, used in resource labels.",

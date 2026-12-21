@@ -55,13 +55,32 @@ def seqr_export(tmp_path: Path) -> Path:
     return root
 
 
+def analysis(analysis_id: int, path: str, cohort: str = 'COH1', sgs: tuple[str, ...] = ()) -> dict:
+    """An active analysis as EXISTING_QUERY returns it."""
+    return {
+        'id': analysis_id,
+        'outputs': {'path': path},
+        'meta': {'cohort': cohort},
+        'sequencingGroups': [{'id': sg} for sg in sgs],
+    }
+
+
 @pytest.fixture
-def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
-    """Records uploads and registrations, in order; nothing is registered already."""
+def existing() -> dict[str, list[dict]]:
+    """The project's active analyses, by type; none by default."""
+    return {'rna_tpm': [], 'drop': []}
+
+
+@pytest.fixture
+def calls(monkeypatch: pytest.MonkeyPatch, existing) -> list[tuple]:
+    """Records uploads, registrations and deactivations, in order."""
     recorded: list[tuple] = []
     monkeypatch.setattr(store_drop_results, 'upload', lambda _local, remote: recorded.append(('upload', remote)))
-    monkeypatch.setattr(store_drop_results, 'registered_paths', lambda _project, _analysis_type: set())
+    monkeypatch.setattr(store_drop_results, 'active_analyses', lambda _project, analysis_type: existing[analysis_type])
     monkeypatch.setattr(store_drop_results, 'register', lambda **kwargs: recorded.append(('register', kwargs)))
+    monkeypatch.setattr(
+        store_drop_results, 'deactivate', lambda analysis_id: recorded.append(('deactivate', analysis_id))
+    )
     return recorded
 
 
@@ -177,12 +196,54 @@ def test_registrations(tmp_path, tpm, seqr_export, calls):
 
 
 @pytest.mark.usefixtures('calls')
-def test_already_registered_outputs_are_skipped(tmp_path, tpm, seqr_export, monkeypatch):
-    """A retried task, after the first attempt registered some of its analyses."""
-    done = {'rna_tpm': {f'{ROOT}/tpm/HG00106.tpm.tsv.gz'}, 'drop': {f'{ROOT}/outrider_results.tsv.gz'}}
-    monkeypatch.setattr(store_drop_results, 'registered_paths', lambda _project, analysis_type: done[analysis_type])
+def test_already_registered_outputs_are_skipped(tmp_path, tpm, seqr_export, existing):
+    """A retried task, after its first try registered some of its analyses: nothing twice, nothing deactivated."""
+    existing['rna_tpm'].append(analysis(1, f'{ROOT}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)))
+    existing['drop'].append(analysis(2, f'{ROOT}/outrider_results.tsv.gz'))
     dataset, files = stored(tmp_path, tpm, seqr_export)
-    assert store_dataset(dataset, files, cohort='COH1', meta=META) == [f'rna_tpm {ROOT}/tpm/HG00111.tpm.tsv.gz']
+    assert store_dataset(dataset, files, cohort='COH1', meta=META) == ([f'rna_tpm {ROOT}/tpm/HG00111.tpm.tsv.gz'], [])
+
+
+OLD = 'gs://cpg-rdnow-main/transcriptome/drop/COH1/guid_attempt1'
+
+
+def test_earlier_attempts_of_the_cohort_are_deactivated_after_registering(tmp_path, tpm, seqr_export, calls, existing):
+    existing['rna_tpm'] += [
+        analysis(11, f'{OLD}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)),
+        analysis(12, f'{OLD}/tpm/HG00111.tpm.tsv.gz', sgs=('HG00111',)),
+        # another cohort's analysis of the same SG (allow_repeats), and this cohort's for an SG not in this dataset
+        analysis(13, 'gs://cpg-rdnow-main/transcriptome/drop/COH2/g/tpm/HG00106.tpm.tsv.gz', 'COH2', ('HG00106',)),
+        analysis(14, f'{OLD}/tpm/CPG999.tpm.tsv.gz', sgs=('CPG999',)),
+    ]
+    existing['drop'] += [analysis(15, f'{OLD}/outrider_results.tsv.gz'), analysis(16, 'gs://x/COH2.tsv.gz', 'COH2')]
+    dataset, files = stored(tmp_path, tpm, seqr_export)
+    registered, deactivated = store_dataset(dataset, files, cohort='COH1', meta=META)
+    assert len(registered) == 3
+    assert sorted(deactivated) == [11, 12, 15]
+    kinds = [kind for kind, _ in calls]
+    # never without an active registration: every deactivation after the last registration
+    assert kinds.index('deactivate') > max(i for i, kind in enumerate(kinds) if kind == 'register')
+
+
+def test_a_forced_attempt_needs_the_one_it_replaces_registered(tmp_path, tpm, seqr_export, calls, existing):
+    existing['rna_tpm'].append(analysis(11, f'{OLD}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)))
+    dataset, files = stored(tmp_path, tpm, seqr_export)
+    with pytest.raises(StoreError, match=r'has no active registration for HG00111, drop'):
+        store_dataset(dataset, files, cohort='COH1', meta=META, replaced_root=OLD)
+    assert calls == []  # nothing copied or registered
+
+
+@pytest.mark.usefixtures('calls')
+def test_a_forced_attempt_replaces_a_registered_one(tmp_path, tpm, seqr_export, existing):
+    existing['rna_tpm'] += [
+        analysis(11, f'{OLD}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)),
+        analysis(12, f'{OLD}/tpm/HG00111.tpm.tsv.gz', sgs=('HG00111',)),
+    ]
+    existing['drop'].append(analysis(15, f'{OLD}/outrider_results.tsv.gz'))
+    dataset, files = stored(tmp_path, tpm, seqr_export)
+    registered, deactivated = store_dataset(dataset, files, cohort='COH1', meta=META, replaced_root=OLD)
+    assert len(registered) == 3
+    assert sorted(deactivated) == [11, 12, 15]
 
 
 def test_registration_kwargs_match_create_new():
@@ -194,7 +255,8 @@ def test_registration_kwargs_match_create_new():
     assert {'project', 'output', 'analysis_type', 'meta', 'sgs', 'secondary', 'cohorts'} <= parameters
 
 
-def test_existing_query_matches_metamist_schema():
+@pytest.mark.parametrize('name', ['EXISTING_QUERY', 'DEACTIVATE_MUTATION'])
+def test_graphql_matches_metamist_schema(name):
     from metamist.graphql import gql, validate  # noqa: PLC0415
 
-    assert validate(gql(store_drop_results.EXISTING_QUERY), use_local_schema=True)
+    assert validate(gql(getattr(store_drop_results, name)), use_local_schema=True)
