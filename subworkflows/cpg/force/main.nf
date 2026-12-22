@@ -14,7 +14,7 @@
            params.force = ''
            process {
                withName: 'EXPORT_SEQR' {
-                   cache = !('export' in params.force.tokenize(', '))
+                   cache = !('export' in (params.force ?: '').tokenize(', '))
                }
            }
 
