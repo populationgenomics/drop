@@ -12,6 +12,8 @@
       store step deactivates the attempt it replaces once the new one is registered.
     - Any IDENTITY param differing from the record fails the run: those results would mean something else, so
       they need a new --outdir and a fresh launch. That includes cpg_container: other code, a fresh run.
+    - Each attempt records cpg_version (conf/cpg.config, bumped with bump-my-version). A new attempt whose major
+      version differs from the last attempt's fails the same way: a major bump means results that aren't comparable.
     - --force needs the last attempt to be complete, with its outputs still in place.
 ----------------------------------------------------------------------------------------
 */
@@ -36,6 +38,11 @@ def writeCpgRuns(List runs) {
     record.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(runs)) + '\n'
 }
 
+// the major part of a semantic version: '1' for '1.4.2'
+def cpgMajor(version) {
+    return version ? version.toString().tokenize('.')[0] : ''
+}
+
 def cpgRunId(guid, attempt) {
     return "${guid}_attempt${attempt}".toString()
 }
@@ -57,6 +64,7 @@ def startCpgRun(List forced, Closure storeRoots = { runId -> cpgStoreRoots(runId
     def last = runs ? runs[-1] : null
     def identity = cpgIdentityParams().collectEntries { name -> [name, params[name]?.toString()] }
     def guid = (params.arGuid ?: params.'ar-guid').toString()
+    def version = params.cpg_version?.toString() ?: ''
 
     if (last) {
         def changed = identity.findAll { name, value -> last.identity[name] != value }
@@ -80,6 +88,12 @@ def startCpgRun(List forced, Closure storeRoots = { runId -> cpgStoreRoots(runId
 
     def attempt = !last ? 1 : (forced || !workflow.resume) ? last.attempt + 1 : last.attempt
     def continuing = last && attempt == last.attempt
+    if (last && !continuing && last.cpg_version && cpgMajor(last.cpg_version) != cpgMajor(version)) {
+        error(
+            "CPG version ${version} is a major version on from attempt ${last.attempt}'s ${last.cpg_version} (${cpgRunsFile()}), " +
+            "so its results aren't comparable. Start a fresh run with a new --outdir"
+        )
+    }
     def run = [
         attempt : attempt,
         run_id  : cpgRunId(guid, attempt),
@@ -91,6 +105,7 @@ def startCpgRun(List forced, Closure storeRoots = { runId -> cpgStoreRoots(runId
         session : workflow.sessionId.toString(),
         start   : workflow.start.toString(),
         commit  : workflow.commitId ?: '',
+        cpg_version: version,
         identity: identity,
         status  : 'running',
     ]
@@ -100,7 +115,7 @@ def startCpgRun(List forced, Closure storeRoots = { runId -> cpgStoreRoots(runId
         runs << run
     }
     writeCpgRuns(runs)
-    log.info("CPG attempt ${attempt} (${run.run_id})${forced ? ", forcing ${forced.join(', ')}" : ''}${run.replaces ? ", replacing ${run.replaces}" : ''}")
+    log.info("CPG ${version} attempt ${attempt} (${run.run_id})${forced ? ", forcing ${forced.join(', ')}" : ''}${run.replaces ? ", replacing ${run.replaces}" : ''}")
     return run
 }
 

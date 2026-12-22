@@ -11,16 +11,16 @@ Run by the STORE_DROP_RESULTS process at the end of main.nf, after the seqr expo
 - each SG's TPM is registered as an rna_tpm analysis, linked to the SG
 - OUTRIDER and FRASER are registered together as one drop analysis, linked to the cohort: OUTRIDER is the primary
   output, FRASER the secondary output 'fraser'
-- both carry meta cohort, sample_type, sg_type, drop_group, annotation, ar-guid, fraser_version, and the attempt:
-  attempt, run_id, forced (stages rerun), replaces (the attempt it supersedes). prepare.nf's repeat gate reads
-  sample_type and sg_type from rna_tpm
+- both carry meta cohort, sample_type, sg_type, drop_group, annotation, ar-guid, fraser_version, cpg_version, and
+  the attempt: attempt, run_id, forced (stages rerun), replaces (the attempt it supersedes). prepare.nf's repeat
+  gate reads sample_type and sg_type from rna_tpm
 Files are copied before anything is registered, and an output already registered as an active analysis of its type
 in the project is skipped, so a retried task registers nothing twice. Once the attempt is registered, the cohort's
 earlier active analyses (same cohort, and for rna_tpm the same SG, outside this attempt's folder) are deactivated:
 replaced, never left without one. A forced attempt fails first if the attempt it replaces isn't registered.
 
     store_drop_results.py --sg-map sg_map.tsv --cohort COH0001 --ar-guid <guid> --run-id <guid>_attempt1 \\
-        --attempt 1 --forced '' --replaces '' --access-level standard \\
+        --attempt 1 --forced '' --replaces '' --cpg-version 0.1.0 --access-level standard \\
         --annotation ensembl105 --drop-group lcl__polyarna --fraser-version FRASER2 \\
         --outrider OUTRIDER_results.tsv --fraser results_per_junction.tsv --tpm tpm.tsv.gz --seqr-export seqr_export
 """
@@ -301,6 +301,7 @@ def main():
     parser.add_argument('--attempt', required=True, type=int)
     parser.add_argument('--forced', default='', help='comma-separated stages this attempt reran (--force)')
     parser.add_argument('--replaces', default='', help='run ID of the attempt this one replaces')
+    parser.add_argument('--cpg-version', required=True, help='the CPG version (conf/cpg.config cpg_version)')
     parser.add_argument('--access-level', required=True, help='test writes to -test buckets and projects')
     parser.add_argument('--annotation', required=True, help='gene annotation name, e.g. ensembl105')
     parser.add_argument('--drop-group', required=True, help="the cohort's DROP group")
@@ -325,6 +326,7 @@ def main():
         'run_id': args.run_id,
         'forced': args.forced,
         'replaces': args.replaces,
+        'cpg_version': args.cpg_version,
     }
     work = Path('store')
     replaced_roots = (

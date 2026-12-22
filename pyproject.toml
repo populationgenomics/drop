@@ -7,11 +7,37 @@ version = '0.1.0'
 dependencies = ['metamist>=7.13.0']
 
 [dependency-groups]
-dev = ['pytest', 'ruff']
+dev = [
+    "bump-my-version>=1.8.8",
+    'pytest',
+    'ruff',
+]
 
 [tool.uv]
 # not an installable package: Nextflow puts bin/ on PATH
 package = false
+
+# CPG version, separate from nf-core's manifest.version (nextflow.config), which upstream changes on every release.
+# `uv run bump-my-version bump patch|minor|major` updates it here and in conf/cpg.config (cpg_version), commits, and
+# tags cpg-v<version>. A major bump means results that aren't comparable: a new attempt in an --outdir whose last
+# attempt had another major version fails (subworkflows/cpg/runs)
+[tool.bumpversion]
+current_version = "0.1.0"
+commit = true
+tag = true
+tag_name = "cpg-v{new_version}"
+message = "Bump CPG version: {current_version} -> {new_version}"
+allow_dirty = false
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+search = "version = '{current_version}'"
+replace = "version = '{new_version}'"
+
+[[tool.bumpversion.files]]
+filename = "conf/cpg.config"
+search = "cpg_version                = '{current_version}'"
+replace = "cpg_version                = '{new_version}'"
 
 [tool.pytest.ini_options]
 testpaths = ['tests/python']

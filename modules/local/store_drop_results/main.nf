@@ -24,6 +24,7 @@ process STORE_DROP_RESULTS {
         --attempt ${attempt.attempt} \\
         --forced '${attempt.forced}' \\
         --replaces '${attempt.replaces}' \\
+        --cpg-version ${params.cpg_version} \\
         --access-level ${params.accessLevel} \\
         --annotation ${meta.annotation} \\
         --drop-group ${meta.drop_group} \\
