@@ -204,10 +204,10 @@ def test_already_registered_outputs_are_skipped(tmp_path, tpm, seqr_export, exis
     assert store_dataset(dataset, files, cohort='COH1', meta=META) == ([f'rna_tpm {ROOT}/tpm/HG00111.tpm.tsv.gz'], [])
 
 
-OLD = 'gs://cpg-rdnow-main/transcriptome/drop/COH1/guid_attempt1'
+OLD = 'gs://cpg-rdnow-main/transcriptome/drop/COH1/earlier-guid'  # an earlier run of the cohort
 
 
-def test_earlier_attempts_of_the_cohort_are_deactivated_after_registering(tmp_path, tpm, seqr_export, calls, existing):
+def test_earlier_runs_of_the_cohort_are_deactivated_after_registering(tmp_path, tpm, seqr_export, calls, existing):
     existing['rna_tpm'] += [
         analysis(11, f'{OLD}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)),
         analysis(12, f'{OLD}/tpm/HG00111.tpm.tsv.gz', sgs=('HG00111',)),
@@ -223,36 +223,6 @@ def test_earlier_attempts_of_the_cohort_are_deactivated_after_registering(tmp_pa
     kinds = [kind for kind, _ in calls]
     # never without an active registration: every deactivation after the last registration
     assert kinds.index('deactivate') > max(i for i, kind in enumerate(kinds) if kind == 'register')
-
-
-def test_a_forced_attempt_needs_the_one_it_replaces_registered(tmp_path, tpm, seqr_export, calls, existing):
-    existing['rna_tpm'].append(analysis(11, f'{OLD}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)))
-    dataset, files = stored(tmp_path, tpm, seqr_export)
-    with pytest.raises(StoreError, match=r'has no active registration for HG00111, drop'):
-        store_dataset(dataset, files, cohort='COH1', meta=META, replaced_root=OLD)
-    assert calls == []  # nothing copied or registered
-
-
-@pytest.mark.usefixtures('calls')
-def test_a_forced_attempt_replaces_a_registered_one(tmp_path, tpm, seqr_export, existing):
-    existing['rna_tpm'] += [
-        analysis(11, f'{OLD}/tpm/HG00106.tpm.tsv.gz', sgs=('HG00106',)),
-        analysis(12, f'{OLD}/tpm/HG00111.tpm.tsv.gz', sgs=('HG00111',)),
-    ]
-    existing['drop'].append(analysis(15, f'{OLD}/outrider_results.tsv.gz'))
-    dataset, files = stored(tmp_path, tpm, seqr_export)
-    registered, deactivated = store_dataset(dataset, files, cohort='COH1', meta=META, replaced_root=OLD)
-    assert len(registered) == 3
-    assert sorted(deactivated) == [11, 12, 15]
-
-
-def test_registration_kwargs_match_create_new():
-    """The keyword arguments passed to register() are create_new()'s parameters."""
-    create_new = pytest.importorskip('cpg_utils.metamist_registration').create_new
-    import inspect  # noqa: PLC0415
-
-    parameters = set(inspect.signature(create_new).parameters)
-    assert {'project', 'output', 'analysis_type', 'meta', 'sgs', 'secondary', 'cohorts'} <= parameters
 
 
 @pytest.mark.parametrize('name', ['EXISTING_QUERY', 'DEACTIVATE_MUTATION'])

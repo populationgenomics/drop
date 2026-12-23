@@ -9,7 +9,6 @@ process STORE_DROP_RESULTS {
     tuple val(meta), path(outrider), path(fraser), path(tpm), path(seqr_export, stageAs: 'seqr_export')
     path sg_map
     val cohort
-    val attempt     // [run_id, attempt, forced, replaces] (subworkflows/cpg/runs)
 
     output:
     path 'store/**', emit: files
@@ -20,11 +19,6 @@ process STORE_DROP_RESULTS {
         --sg-map ${sg_map} \\
         --cohort ${cohort} \\
         --ar-guid ${params.arGuid} \\
-        --run-id ${attempt.run_id} \\
-        --attempt ${attempt.attempt} \\
-        --forced '${attempt.forced}' \\
-        --replaces '${attempt.replaces}' \\
-        --cpg-version ${params.cpg_version} \\
         --access-level ${params.accessLevel} \\
         --annotation ${meta.annotation} \\
         --drop-group ${meta.drop_group} \\

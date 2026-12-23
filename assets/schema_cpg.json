@@ -11,13 +11,6 @@
             "fa_icon": "fas fa-dna",
             "description": "CPG runs only (cpg_main.nf, prepare.nf). Checked by validateCpgParams() in subworkflows/cpg/utils, not nf-schema.",
             "properties": {
-                "cpg_version": {
-                    "type": "string",
-                    "default": "0.1.0",
-                    "pattern": "^\\d+\\.\\d+\\.\\d+$",
-                    "description": "The CPG version, set in conf/cpg.config and bumped with bump-my-version (pyproject.toml). Recorded on every attempt and Metamist analysis; a major bump needs a new --outdir.",
-                    "fa_icon": "fas fa-code-branch"
-                },
                 "cohort": {
                     "type": "string",
                     "pattern": "^COH\\d+$",
@@ -70,12 +63,6 @@
                     "default": false,
                     "description": "Testing: export SGs whose participant has no exome SG (and so isn't in a seqr exome project).",
                     "fa_icon": "fas fa-flask"
-                },
-                "force": {
-                    "type": "string",
-                    "default": "",
-                    "description": "Resumed runs only: stages to rerun instead of taking from the cache, comma-separated: prep, counts, outrider, fraser, export, store (checked by validateForce in cpg_main.nf). Everything downstream of a forced stage reruns too.",
-                    "fa_icon": "fas fa-redo"
                 },
                 "dataset": {
                     "type": "string",

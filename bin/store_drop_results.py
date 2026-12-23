@@ -6,21 +6,19 @@ Store a cohort's DROP results in each Metamist dataset's own bucket, and registe
 Run by the STORE_DROP_RESULTS process at the end of main.nf, after the seqr export. A cohort is one DROP group
 (prepare.nf), and may span datasets. For each dataset with SGs in the cohort:
 - its rows of OUTRIDER_results.tsv and FRASER's results_per_junction.tsv, one TPM file per SG, and its seqr export
-  folder are copied under gs://cpg-<dataset>-<main|test>/transcriptome/drop/<cohort>/<arGuid>_attempt<N>/, so an
-  attempt never overwrites an earlier one (subworkflows/cpg/runs)
+  folder are copied under gs://cpg-<dataset>-<main|test>/transcriptome/drop/<cohort>/<arGuid>/, so a launch never
+  overwrites another
 - each SG's TPM is registered as an rna_tpm analysis, linked to the SG
 - OUTRIDER and FRASER are registered together as one drop analysis, linked to the cohort: OUTRIDER is the primary
   output, FRASER the secondary output 'fraser'
-- both carry meta cohort, sample_type, sg_type, drop_group, annotation, ar-guid, fraser_version, cpg_version, and
-  the attempt: attempt, run_id, forced (stages rerun), replaces (the attempt it supersedes). prepare.nf's repeat
+- both carry meta cohort, sample_type, sg_type, drop_group, annotation, ar-guid, fraser_version. prepare.nf's repeat
   gate reads sample_type and sg_type from rna_tpm
 Files are copied before anything is registered, and an output already registered as an active analysis of its type
-in the project is skipped, so a retried task registers nothing twice. Once the attempt is registered, the cohort's
-earlier active analyses (same cohort, and for rna_tpm the same SG, outside this attempt's folder) are deactivated:
-replaced, never left without one. A forced attempt fails first if the attempt it replaces isn't registered.
+in the project is skipped, so a retried task registers nothing twice. Once this run is registered, the cohort's
+earlier active analyses (same cohort, and for rna_tpm the same SG, outside this run's folder) are deactivated:
+replaced, never left without one.
 
-    store_drop_results.py --sg-map sg_map.tsv --cohort COH0001 --ar-guid <guid> --run-id <guid>_attempt1 \\
-        --attempt 1 --forced '' --replaces '' --cpg-version 0.1.0 --access-level standard \\
+    store_drop_results.py --sg-map sg_map.tsv --cohort COH0001 --ar-guid <guid> --access-level standard \\
         --annotation ensembl105 --drop-group lcl__polyarna --fraser-version FRASER2 \\
         --outrider OUTRIDER_results.tsv --fraser results_per_junction.tsv --tpm tpm.tsv.gz --seqr-export seqr_export
 """
@@ -84,8 +82,8 @@ def dataset_of(project: str) -> str:
     return project.removesuffix('-test')
 
 
-def plan_datasets(sg_map: dict[str, dict], cohort: str, run_id: str, access_level: str) -> list[Dataset]:
-    """One entry per dataset with SGs in the cohort, at the run's access level, in the attempt's folder."""
+def plan_datasets(sg_map: dict[str, dict], cohort: str, ar_guid: str, access_level: str) -> list[Dataset]:
+    """One entry per dataset with SGs in the cohort, at the run's access level, in the run's folder."""
     test = access_level == 'test'
     sgs: dict[str, list[str]] = defaultdict(list)
     for sg_id, row in sg_map.items():
@@ -94,7 +92,7 @@ def plan_datasets(sg_map: dict[str, dict], cohort: str, run_id: str, access_leve
         Dataset(
             name=name,
             metamist_project=f'{name}-test' if test else name,
-            root=f'gs://cpg-{name}-{"test" if test else "main"}/transcriptome/drop/{cohort}/{run_id}',
+            root=f'gs://cpg-{name}-{"test" if test else "main"}/transcriptome/drop/{cohort}/{ar_guid}',
             sgs=sorted(ids),
         )
         for name, ids in sorted(sgs.items())
@@ -212,22 +210,9 @@ def under(path: str | None, root: str) -> bool:
     return bool(path) and path.startswith(f'{root}/')
 
 
-def check_replaced(dataset: Dataset, existing: dict[str, list[dict]], replaced_root: str) -> None:
-    """A forced attempt replaces a registered one: each SG's rna_tpm and the drop analysis, under its folder."""
-    tpm = {analysis_path(a) for a in existing[TPM_TYPE]}
-    missing = [sg_id for sg_id in dataset.sgs if f'{replaced_root}/tpm/{sg_id}.tpm.tsv.gz' not in tpm]
-    if f'{replaced_root}/outrider_results.tsv.gz' not in {analysis_path(a) for a in existing[DROP_TYPE]}:
-        missing.append('drop')
-    if missing:
-        raise StoreError(
-            f'{dataset.metamist_project}: the attempt being replaced ({replaced_root}) has no active registration '
-            f'for {", ".join(missing)}, so --force has nothing safe to replace'
-        )
-
-
 def superseded(dataset: Dataset, existing: dict[str, list[dict]], cohort: str) -> list[dict]:
-    """The cohort's earlier active analyses this attempt replaces: same cohort (and for rna_tpm one of these SGs),
-    outside this attempt's folder."""
+    """The cohort's earlier active analyses this run replaces: same cohort (and for rna_tpm one of these SGs),
+    outside this run's folder."""
     sgs = set(dataset.sgs)
     return [
         analysis
@@ -240,14 +225,11 @@ def superseded(dataset: Dataset, existing: dict[str, list[dict]], cohort: str) -
 
 
 def store_dataset(
-    dataset: Dataset, files: dict[str, Path], *, cohort: str, meta: dict[str, str], replaced_root: str = ''
+    dataset: Dataset, files: dict[str, Path], *, cohort: str, meta: dict[str, str]
 ) -> tuple[list[str], list[int]]:
     """Copies the dataset's files to its bucket, registers them, then deactivates what they replace.
-    Returns what was registered, and the IDs deactivated. replaced_root: the folder of the attempt a forced run
-    replaces, which must be registered."""
+    Returns what was registered, and the IDs deactivated."""
     existing = {t: active_analyses(dataset.metamist_project, t) for t in (TPM_TYPE, DROP_TYPE)}
-    if replaced_root:
-        check_replaced(dataset, existing, replaced_root)
 
     for relative, local in files.items():
         remote = f'{dataset.root}/{relative}'
@@ -297,11 +279,6 @@ def main():
     parser.add_argument('--sg-map', required=True, type=Path, help='sg_map.tsv from prepare.nf')
     parser.add_argument('--cohort', required=True, help='Metamist cohort ID')
     parser.add_argument('--ar-guid', required=True, help='analysis-runner GUID')
-    parser.add_argument('--run-id', required=True, help="<arGuid>_attempt<N>: the attempt's folder")
-    parser.add_argument('--attempt', required=True, type=int)
-    parser.add_argument('--forced', default='', help='comma-separated stages this attempt reran (--force)')
-    parser.add_argument('--replaces', default='', help='run ID of the attempt this one replaces')
-    parser.add_argument('--cpg-version', required=True, help='the CPG version (conf/cpg.config cpg_version)')
     parser.add_argument('--access-level', required=True, help='test writes to -test buckets and projects')
     parser.add_argument('--annotation', required=True, help='gene annotation name, e.g. ensembl105')
     parser.add_argument('--drop-group', required=True, help="the cohort's DROP group")
@@ -322,23 +299,11 @@ def main():
         'annotation': args.annotation,
         'ar-guid': args.ar_guid,
         'fraser_version': args.fraser_version,
-        'attempt': str(args.attempt),
-        'run_id': args.run_id,
-        'forced': args.forced,
-        'replaces': args.replaces,
-        'cpg_version': args.cpg_version,
     }
     work = Path('store')
-    replaced_roots = (
-        {d.name: d.root for d in plan_datasets(sg_map, args.cohort, args.replaces, args.access_level)}
-        if args.forced and args.replaces
-        else {}
-    )
-    for dataset in plan_datasets(sg_map, args.cohort, args.run_id, args.access_level):
+    for dataset in plan_datasets(sg_map, args.cohort, args.ar_guid, args.access_level):
         files = dataset_files(dataset, args.outrider, args.fraser, args.tpm, args.seqr_export, work)
-        registered, deactivated = store_dataset(
-            dataset, files, cohort=args.cohort, meta=meta, replaced_root=replaced_roots.get(dataset.name, '')
-        )
+        registered, deactivated = store_dataset(dataset, files, cohort=args.cohort, meta=meta)
         for line in registered:
             logger.info(f'{dataset.metamist_project}: registered {line}')
         if deactivated:

@@ -31,9 +31,6 @@ include { STORE_DROP_RESULTS                } from './modules/local/store_drop_r
 include { validateCpgParams                 } from './subworkflows/cpg/utils'
 include { checkCpgRun                       } from './subworkflows/cpg/utils'
 include { cpgDropGroups                     } from './subworkflows/cpg/utils'
-include { validateForce                     } from './subworkflows/cpg/force'
-include { startCpgRun                       } from './subworkflows/cpg/runs'
-include { finishCpgRun                      } from './subworkflows/cpg/runs'
 
 workflow {
 
@@ -42,12 +39,6 @@ workflow {
     // CPG params and run rules, before anything starts
     validateCpgParams()
     checkCpgRun()
-    // --force: the stages conf/cpg.config can rerun on a resumed run
-    def forced = validateForce(['prep', 'counts', 'outrider', 'fraser', 'export', 'store'])
-    // this run's attempt (subworkflows/cpg/runs): the identity params and --force are checked against the last
-    def run = startCpgRun(forced)
-    // what the CPG steps get of it: stable across a plain resume, so their cache still applies
-    def attempt = [ run_id: run.run_id, attempt: run.attempt, forced: run.forced.join(','), replaces: run.replaces ]
 
     //
     // As main.nf
@@ -168,15 +159,14 @@ workflow {
         sg_map,
         params.seqr_gene_ids ? file(params.seqr_gene_ids, checkIfExists: true) : [],
         params.cohort,
-        attempt.run_id
+        params.arGuid
     )
 
     // each dataset's share, in its own bucket, registered in its Metamist project
     STORE_DROP_RESULTS(
         ch_results.join(EXPORT_SEQR.out.dir, failOnMismatch: true, failOnDuplicate: true),
         sg_map,
-        params.cohort,
-        attempt
+        params.cohort
     )
 
     //
@@ -192,8 +182,4 @@ workflow {
         params.hook_url,
         DROP.out.multiqc_report
     )
-
-    onComplete:
-    // complete only when the whole run succeeded: --force builds on complete attempts
-    finishCpgRun(run, workflow.success)
 }
