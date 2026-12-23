@@ -52,6 +52,21 @@
                     "help_text": "See [example](https://github.com/nf-core/drop/blob/dev/assets/gene_annotation.yaml)",
                     "fa_icon": "far fa-file-code"
                 },
+                "gtf": {
+                    "type": "string",
+                    "format": "file-path",
+                    "exists": true,
+                    "pattern": "^\\S+\\.gtf(\\.gz)?$",
+                    "description": "A single GTF to annotate with, instead of a --gene_annotation YAML. gs:// paths are staged onto the task VM at runtime.",
+                    "fa_icon": "far fa-file-code"
+                },
+                "gtf_name": {
+                    "type": "string",
+                    "default": "ensembl105",
+                    "pattern": "^\\S+$",
+                    "description": "Name of the --gtf annotation, used in output paths.",
+                    "fa_icon": "fas fa-tag"
+                },
                 "hpo_file": {
                     "type": "string",
                     "format": "file-path",
